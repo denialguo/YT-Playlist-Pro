@@ -108,6 +108,10 @@ html[dark] .ytpp-btn:hover:not(:disabled) {
   cursor: default;
   transition: background 0.1s;
   min-width: 0;
+  /* Skip layout/paint for off-screen rows — playlists can have thousands
+     of rows, so this is the difference between instant and janky scrolling. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 106px;
 }
 .ytpp-row:hover {
   background: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, 0.05));
@@ -345,6 +349,7 @@ html[dark] .ytpp-grip:hover {
   .ytpp-row {
     grid-template-columns: 28px 24px 120px 1fr 24px;
     gap: 8px;
+    contain-intrinsic-size: auto 80px;
   }
   .ytpp-thumb-link { width: 120px; height: 68px; }
 }

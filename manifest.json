@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Playlist Pro for YouTube",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Replaces YouTube's playlist viewer with a Spotify-style multi-select drag-and-drop list. Reorders save via YouTube's internal API.",
   "host_permissions": ["https://www.youtube.com/*"],
   "content_scripts": [

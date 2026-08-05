@@ -25,6 +25,7 @@
     lastClickedId: null,
     rendering: false,
     busy: false,
+    loading: false,
     error: null,
     title: '',
     metaLine: '',
@@ -342,12 +343,16 @@
     return { videos, continuationToken };
   }
 
-  async function loadAllVideos(initialList, setStatus) {
+  // Fetches continuation pages one at a time (YouTube requires the previous
+  // page's token to request the next, so this can't be parallelized) and
+  // calls onPage with the cumulative list after every page so the caller
+  // can render incrementally instead of waiting for the whole playlist.
+  async function loadAllVideos(initialList, onPage) {
     if (!initialList) throw new Error('No playlist data');
 
     let { videos, continuationToken } = extractVideosFromList(initialList);
     console.log(`[Playlist Pro] Initial load: ${videos.length} videos, continuationToken=${!!continuationToken}`);
-    if (setStatus) setStatus(`Loaded ${videos.length}…`);
+    if (onPage) onPage(videos);
 
     let pageCount = 0;
     while (continuationToken) {
@@ -357,7 +362,9 @@
         json = await ytApiPost('browse', { continuation: continuationToken });
       } catch (e) {
         console.warn('[Playlist Pro] Continuation failed:', e);
-        if (setStatus) setStatus(`Loaded ${videos.length} (couldn't load more — ${e.message})`);
+        // Rows are already on screen, so a silent break would look like a
+        // complete playlist. Tell the user it's partial.
+        showToast(`Loaded ${videos.length} — couldn't load the rest (${e.message})`, 'error');
         break;
       }
       const next = extractFromContinuationResponse(json);
@@ -368,7 +375,7 @@
       }
       videos = videos.concat(next.videos);
       continuationToken = next.continuationToken;
-      if (setStatus) setStatus(`Loaded ${videos.length}…`);
+      if (onPage) onPage(videos);
     }
     console.log(`[Playlist Pro] Final video count: ${videos.length}`);
     return videos;
@@ -615,6 +622,7 @@
     headerEl.querySelector('.ytpp-h1').textContent = state.title || 'Playlist';
     const totalSec = state.videos.reduce((a, v) => a + (v.durationSec || 0), 0);
     const meta = `${state.videos.length} video${state.videos.length === 1 ? '' : 's'}` +
+                 (state.loading ? ' • loading more…' : '') +
                  (totalSec > 0 ? ` • ${formatDuration(totalSec)}` : '') +
                  (state.ownerView ? '' : ' • read-only (not your playlist)');
     headerEl.querySelector('.ytpp-meta').textContent = meta;
@@ -633,89 +641,96 @@
   // ============================================================
   // RENDER LIST
   // ============================================================
+  function buildRow(v, i) {
+    const isSelected = !!(v.setVideoId && state.selected.has(v.setVideoId));
+    const canDrag = !!(state.ownerView && v.setVideoId);
+    const watchUrl = `/watch?v=${encodeURIComponent(v.videoId)}&list=${encodeURIComponent(state.playlistId)}&index=${i + 1}`;
+
+    const children = [];
+
+    if (state.ownerView) {
+      const cb = h('input', { type: 'checkbox', tabindex: '-1' });
+      cb.checked = isSelected;
+      children.push(h('label', {
+        class: 'ytpp-check',
+        onclick: (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          handleSelectClick(v, i, e);
+        },
+      }, [cb]));
+    }
+
+    children.push(h('span', { class: 'ytpp-num' }, String(i + 1)));
+
+    const img = h('img', { class: 'ytpp-thumb', loading: 'lazy', alt: '' });
+    img.src = v.thumb;
+    children.push(h('a', { class: 'ytpp-thumb-link', href: watchUrl }, [
+      img,
+      h('span', { class: 'ytpp-thumb-time' }, v.duration || ''),
+    ]));
+
+    children.push(h('div', { class: 'ytpp-text' }, [
+      h('a', { class: 'ytpp-title', href: watchUrl, title: v.title }, v.title),
+      h('div', { class: 'ytpp-channel' }, v.channel || ''),
+    ]));
+
+    if (canDrag) {
+      children.push(h('span', { class: 'ytpp-grip', title: 'Drag to reorder' }, '⋮⋮'));
+    }
+
+    const row = h('div', {
+      class: 'ytpp-row' + (isSelected ? ' ytpp-selected' : ''),
+      role: 'option',
+      'aria-selected': isSelected ? 'true' : 'false',
+      dataset: {
+        setVideoId: v.setVideoId || '',
+        videoId: v.videoId,
+        index: String(i),
+      },
+    }, children);
+
+    if (canDrag) row.draggable = true;
+
+    // row-level click for cmd/ctrl/shift to toggle selection
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return; // let links work
+      if (!state.ownerView) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey) {
+        e.preventDefault();
+        handleSelectClick(v, i, e);
+      }
+    });
+
+    if (canDrag) attachDragHandlers(row, v, i);
+
+    return row;
+  }
+
   function renderList() {
     if (!listEl) return;
     state.rendering = true;
 
     const frag = document.createDocumentFragment();
-
-    state.videos.forEach((v, i) => {
-      const isSelected = !!(v.setVideoId && state.selected.has(v.setVideoId));
-      const canDrag = !!(state.ownerView && v.setVideoId);
-      const watchUrl = `/watch?v=${encodeURIComponent(v.videoId)}&list=${encodeURIComponent(state.playlistId)}&index=${i + 1}`;
-
-      const children = [];
-
-      if (state.ownerView) {
-        const cb = h('input', { type: 'checkbox', tabindex: '-1' });
-        cb.checked = isSelected;
-        children.push(h('label', {
-          class: 'ytpp-check',
-          onclick: (e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            handleSelectClick(v, i, e);
-          },
-        }, [cb]));
-      }
-
-      children.push(h('span', { class: 'ytpp-num' }, String(i + 1)));
-
-      const img = h('img', { class: 'ytpp-thumb', loading: 'lazy', alt: '' });
-      img.src = v.thumb;
-      children.push(h('a', { class: 'ytpp-thumb-link', href: watchUrl }, [
-        img,
-        h('span', { class: 'ytpp-thumb-time' }, v.duration || ''),
-      ]));
-
-      children.push(h('div', { class: 'ytpp-text' }, [
-        h('a', { class: 'ytpp-title', href: watchUrl, title: v.title }, v.title),
-        h('div', { class: 'ytpp-channel' }, v.channel || ''),
-      ]));
-
-      if (canDrag) {
-        children.push(h('span', { class: 'ytpp-grip', title: 'Drag to reorder' }, '⋮⋮'));
-      }
-
-      const row = h('div', {
-        class: 'ytpp-row' + (isSelected ? ' ytpp-selected' : ''),
-        role: 'option',
-        'aria-selected': isSelected ? 'true' : 'false',
-        dataset: {
-          setVideoId: v.setVideoId || '',
-          videoId: v.videoId,
-          index: String(i),
-        },
-      }, children);
-
-      if (canDrag) row.draggable = true;
-
-      // row-level click for cmd/ctrl/shift to toggle selection
-      row.addEventListener('click', (e) => {
-        if (e.target.closest('a')) return; // let links work
-        if (!state.ownerView) return;
-        if (e.metaKey || e.ctrlKey || e.shiftKey) {
-          e.preventDefault();
-          handleSelectClick(v, i, e);
-        }
-      });
-
-      if (canDrag) attachDragHandlers(row, v, i);
-
-      frag.appendChild(row);
-    });
-
+    state.videos.forEach((v, i) => frag.appendChild(buildRow(v, i)));
     listEl.replaceChildren(frag);
-    state.rendering = false;
 
+    state.rendering = false;
     setHeader();
     refreshToolbar();
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, c => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    })[c]);
+  // Append only the rows we haven't built yet. Used while pages stream in —
+  // a full renderList() per page would be O(n²) over the whole load.
+  function appendRows(fromIndex) {
+    if (!listEl) return;
+    if (fromIndex === 0) listEl.replaceChildren();
+    const frag = document.createDocumentFragment();
+    for (let i = fromIndex; i < state.videos.length; i++) {
+      frag.appendChild(buildRow(state.videos[i], i));
+    }
+    listEl.appendChild(frag);
+    setHeader();
   }
 
   function refreshToolbar() {
@@ -1049,6 +1064,7 @@
     state.selected.clear();
     state.lastClickedId = null;
     state.videos = [];
+    state.loading = false;
     // SPA navigation may have replaced the DOM — drop any stale ref to the
     // previous playlist's "hidden native" element.
     unhideNativeSection();
@@ -1100,25 +1116,30 @@
       }
       if (!initialList) throw new Error("Couldn't get playlist data from API or page");
 
-      const videos = await loadAllVideos(initialList, (msg) => {
-        if (listEl) setEmpty(msg);
+      let rendered = 0;
+      state.loading = true;
+      const videos = await loadAllVideos(initialList, (soFar) => {
+        if (!soFar.length) return;
+        state.videos = soFar;
+        if (rendered === 0) {
+          state.ownerView = soFar.some(v => !!v.setVideoId);
+          // Only hide YouTube's list once we have rows to show in its place
+          hideNativeSection(nativeSection);
+        }
+        appendRows(rendered);
+        rendered = soFar.length;
       });
-
-      state.videos = videos;
-      state.ownerView = videos.some(v => !!v.setVideoId);
+      state.loading = false;
+      setHeader();
 
       if (!videos.length) {
         setEmpty('No videos found.');
         // Keep native list visible as a fallback
         return;
       }
-
-      renderList();
-
-      // Only NOW that we've successfully rendered, hide YouTube's list
-      hideNativeSection(nativeSection);
     } catch (err) {
       console.error('[Playlist Pro]', err);
+      state.loading = false;
       listEl.replaceChildren(h('div', { class: 'ytpp-empty ytpp-error' }, [
         h('div', null, `Couldn't load via API: ${err.message}`),
         h('div', { style: { marginTop: '8px', fontSize: '12px', opacity: '0.8' } },
