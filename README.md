@@ -60,7 +60,7 @@ YouTube playlist page
              success / rollback
 ```
 
-The entire extension is intentionally dependency-free: the core implementation lives in a single content script plus CSS.
+The entire extension is intentionally dependency-free, because the core implementation lives in a single content script plus CSS.
 
 ## Tech
 
@@ -76,7 +76,7 @@ The entire extension is intentionally dependency-free: the core implementation l
 
 Or install the published version from the [Chrome Web Store](https://chromewebstore.google.com/detail/playlist-pro-for-youtube/pfpppmlfbknnnhabihbffcmajgbogkeb).
 
-> **Note:** Playlist Pro integrates with YouTube's private web APIs, which can change without notice. If YouTube changes its internal response shapes or edit endpoints, the extension may need an update.
+> **Note:** Playlist Pro integrates with YouTube's private web APIs, which can change without notice. If YouTube changes its internal response shapes or edit endpoints, the extension will potentially need an update :/. I will definitely try to keep it updated though, so please don't review-bomb me while it's down!! 
 
 ---
 
